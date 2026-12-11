@@ -1,117 +1,93 @@
-# Relay.io — Multi-Tenant Incident & Release Management Platform
+# Relay.io: Incident & Release Reliability Platform
 
-Relay.io is a multi-tenant SaaS platform for engineering teams to track the
-services they run, log deployments, manage incidents when something breaks,
-and see reliability metrics on a live dashboard a smaller, self-built
-version of tools like incident.io and Atlassian Statuspage.
+A multi-tenant SaaS that links production incidents to the releases that caused
+them, so engineering teams can see **which deploys break things and how fast
+they recover.**
 
-**Live demo:** [link once deployed]
+**Live demo:** [your-app.vercel.app](https://multi-tenant-ticketing-delta.vercel.app/). Click **"Try the live demo"** (no sign-up).
 
-**Demo login:** *(coming soon: one-click demo with sample data)*
+![CI](https://github.com/gr98765/multi-tenant-ticketing/actions/workflows/ci.yml/badge.svg)
 
-## What it does
+## The problem
 
-- Teams sign up and get their own isolated workspace (organization)
-- Register the services they run (`payments-api`, `web-app`, etc.)
-- Log releases/deployments per service
-- Open incidents when something breaks, with severity levels and a live
-  timeline of updates
-- Assign incidents to team members; members see what's assigned to them
-- Owners can invite teammates as members with restricted permissions
-  (role-based access control)
-- Link each incident to the release that caused it
-- A dashboard shows open incidents, severity breakdown, resolution times,
-  and the oldest unresolved issues at a glance
-- **Release reliability analytics**: per-service change failure rate
-  (% of deploys that caused an incident) and mean time to recovery (MTTR),
-  over the last 7 / 30 / 90 days
+When a deploy breaks production, teams scramble to find which release caused
+it. Afterwards, managers still can't answer: *Are our releases getting riskier?
+Which service breaks most? How fast do we recover?* That information is
+scattered across chat threads.
 
-## The problem it solves
+Relay.io records every deploy and incident in one place, links them, and turns
+them into two **DORA metrics** engineering organizations use to measure
+delivery performance:
 
-When a deploy breaks production, teams scramble to work out which release
-caused it, and afterwards managers can't answer basic questions: *are our
-releases getting riskier? Which service breaks most often? How fast do we
-recover?* The answers are usually scattered across chat threads.
+- **Change failure rate:** % of deploys that caused an incident
+- **Mean time to recovery (MTTR):** average time from incident to fix
 
-Relay.io records every deploy and every incident in one place and links
-them, so those questions become numbers. Change failure rate and MTTR are two
-of the four DORA metrics engineering organizations use to measure delivery
-performance.
+## Results
 
-## Why I built this
+| What | Result |
+|---|---|
+| Reliability query at scale (1.1M rows, p50) | **656 ms → 6.5 ms** (~100× faster) |
+| Main dashboard (p50) | **118 ms → 11 ms** (~11× faster) |
+| Automated tests | **6 → 46**, coverage **79% → 97%** (CI fails under 90%) |
+| Tenant isolation | 18 isolation tests: another company tries 10 actions on your data by ID, **all blocked** |
+| Database access | Row-level security on **all 6 tables** |
 
-I wanted a project that demonstrated real backend engineering fundamentals —
-authentication, relational database design, multi-tenancy, automated
-testing, and CI/CD rather than another single-user CRUD tutorial clone.
-Relay.io models a real, validated product category (incident/ops tooling)
-scoped down to something I could build, test, and fully understand
-end-to-end.
+Benchmark results are saved in [`backend/scripts/benchmark_before.json`](backend/scripts/benchmark_before.json)
+and [`benchmark_after.json`](backend/scripts/benchmark_after.json). The 79% baseline
+is the original commit (`ad9b736`); run `pytest --cov=app` there to reproduce it.
+
+## Features
+
+- **Multi-tenant workspaces:** each company's data is isolated by organization
+- **Services, releases, incidents:** severity levels, assignment, live update timeline
+- **Release → incident linking:** pick the release that caused an incident
+- **Reliability dashboard:** change failure rate and MTTR per service, 7/30/90 days
+- **Role-based access:** owners manage services and team; members work incidents
+- **One-click demo:** visitors explore a sample company as a member; it resets every 3 days
 
 ## Tech stack
 
 | Layer | Tools |
 |---|---|
-| Backend | FastAPI (Python), SQLAlchemy |
-| Database | PostgreSQL |
-| Auth | JWT, role-based access control (Owner / Member) |
-| Frontend | React (Vite), React Router |
-| Containerization | Docker, Docker Compose |
-| CI/CD | GitHub Actions (lint with ruff, automated tests with pytest) |
-| Testing | Pytest against real PostgreSQL — 38 tests, 97% coverage, including a cross-tenant isolation suite |
+| Frontend | React (Vite), deployed on **Vercel** |
+| Backend | FastAPI (Python), SQLAlchemy, JWT auth, 24 REST endpoints, deployed on **Render** |
+| Database | PostgreSQL on **Supabase** |
+| CI/CD | GitHub Actions: ruff lint, pytest on Postgres, 90% coverage gate, frontend build |
+| Testing | Pytest (46 tests), synthetic data seeding, benchmarking |
 
-## Key technical details
+## Engineering highlights
 
-- **Multi-tenancy**: every query is scoped by `organization_id`, verified
-  with an automated test asserting Organization A can never see
-  Organization B's data
-- **Tenant isolation test suite**: a second organization tries to read,
-  modify, assign, or delete every one of the first organization's resources
-  by ID; every attempt must return 404 and leave the data unchanged
-- **Raw SQL analytics**: `/dashboard/reliability` computes change failure
-  rate and MTTR in a single query (CTEs, `EXISTS`, `COUNT(*) FILTER`,
-  time-window filtering), verified by tests with hand-checked expected values
-- **Role-based permissions**: only account owners can create/delete
-  services or invite teammates; members have read/limited-write access
-- **CI/CD pipeline**: every push lints, runs the test suite against a
-  PostgreSQL service container (fails under 90% coverage), and builds the
-  frontend
+**Query performance.** Benchmarked on synthetic data (200 orgs, 966K releases,
+157K incidents). `EXPLAIN ANALYZE` showed full-table scans, so I added composite
+indexes matching the tenant + time-window filters and rewrote two queries with
+`LATERAL` joins to read only the rows needed. Results are identical; tests prove it.
 
-## Project structure
-backend/ FastAPI app — models, routes, auth, tests
-frontend/ React app — pages, components, routing
-.github/ CI/CD workflow (lint + test on every push)
+**Tenant isolation.** Every query is scoped by organization. A test suite has a
+second company try to read, edit, assign or delete the first company's data;
+every attempt must fail and leave the data unchanged.
 
+**Security fixes.** Password hashes were leaking through the team API; incidents
+could be assigned to another company's user or linked to its release; owner-only
+actions weren't enforced; Supabase's auto-generated API exposed every table.
+All fixed and covered by tests.
 
-## Running locally
+**Correct metrics.** Fixed "resolved in the last 30 days" counting all time,
+reopened incidents keeping their old fix time, and time windows shifting with
+the database's time zone.
+
+## Run locally
 
 ```bash
-docker compose up --build
+# needs backend/.env with SECRET_KEY=any-random-string
+docker compose up --build        # API: localhost:8000/docs · Web: localhost:5173
 ```
-- API + docs: http://localhost:8000/docs
-- Frontend: http://localhost:5173
-
-## Running backend tests
-
-Tests need a PostgreSQL database (the analytics SQL is Postgres-specific):
 
 ```bash
-docker compose up -d postgres
-docker compose exec postgres createdb -U ticketing ticketing_test
 cd backend
-pytest -v --cov=app
+pytest --cov=app                                      # tests (needs Postgres)
+python -m scripts.seed --orgs 200 --days 365 --reset  # big synthetic dataset (test DB only)
+python -m scripts.benchmark --runs 50 --explain        # measure dashboard speed
 ```
 
-## Configuration
-
-| Variable | Where | Purpose |
-|---|---|---|
-| `DATABASE_URL` | backend | Postgres connection string |
-| `SECRET_KEY` | backend | JWT signing key |
-| `CORS_ORIGINS` | backend | Comma-separated allowed frontend URLs |
-| `VITE_API_URL` | frontend | Backend URL (defaults to the Render deployment) |
-
-## Future improvements
-
-- Alembic migrations (currently schema changes require a manual reset a deliberate simplification during development)
-- Public per-organization status pages
-- Email-based invites instead of manually shared credentials.
+Environment variables: `DATABASE_URL`, `SECRET_KEY`, `CORS_ORIGINS` (backend),
+`VITE_API_URL` (frontend).
